@@ -51,6 +51,9 @@ from beamme.four_c.input_file_dump_functions import (
 from beamme.four_c.input_file_dump_functions import (
     dump_mesh_to_input_file as _dump_mesh_to_input_file,
 )
+from beamme.four_c.input_file_dump_functions import (
+    prepare_mesh_representation_for_dumping as _prepare_mesh_representation_for_dumping,
+)
 from beamme.four_c.input_file_mappings import (
     INPUT_FILE_MAPPINGS as _INPUT_FILE_MAPPINGS,
 )
@@ -183,6 +186,7 @@ class InputFile:
         *,
         mesh_format: str = "vtu",
         vtu_binary: bool = True,
+        joints_via_nodal_connectivity: bool = False,
         nox_xml_file: str | None = None,
         add_header_default: bool = True,
         add_header_information: bool = True,
@@ -203,6 +207,9 @@ class InputFile:
             vtu_binary:
                 Only relevant if mesh_format is "vtu". If True, the vtu file will
                 be written in binary format. Otherwise, it will be written in ascii format.
+            joints_via_nodal_connectivity:
+                If True, the rigid joints are resolved via nodal connectivity. This
+                only works for two noded Simo-Reissner beams.
             nox_xml_file:
                 If this is a string, the NOX xml file will be created with this
                 name. If this is None, the NOX xml file will be created with the
@@ -241,6 +248,15 @@ class InputFile:
         # the present instance of InputFile
         fourc_input = self.fourc_input.copy()
 
+        # Prepare the mesh representation for dumping to the input file.
+        boundary_conditions_for_dumping = self.boundary_conditions.copy()
+        mesh_representation_for_dumping = _prepare_mesh_representation_for_dumping(
+            self.mesh_representation,
+            self.element_type_id_to_data,
+            boundary_conditions_for_dumping,
+            joints_via_nodal_connectivity=joints_via_nodal_connectivity,
+        )
+
         # Add the mesh representation, either directly to the yaml input file or via an
         # external mesh format.
         if mesh_format == "vtu":
@@ -249,9 +265,9 @@ class InputFile:
             )
             vtu_grid = _dump_mesh_representation_to_input_file_vtu(
                 fourc_input,
-                self.mesh_representation,
+                mesh_representation_for_dumping,
                 self.element_type_id_to_data,
-                self.boundary_conditions,
+                boundary_conditions_for_dumping,
             )
             # Save the grid and add the file name to the input file
             vtu_grid.save(vtu_file_path, binary=vtu_binary)
@@ -259,9 +275,9 @@ class InputFile:
         elif mesh_format == "yaml":
             _dump_mesh_representation_to_input_file_yaml(
                 fourc_input,
-                self.mesh_representation,
+                mesh_representation_for_dumping,
                 self.element_type_id_to_data,
-                self.boundary_conditions,
+                boundary_conditions_for_dumping,
             )
         else:
             raise ValueError(f"Unsupported mesh format: {mesh_format}.")

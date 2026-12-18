@@ -44,6 +44,9 @@ from beamme.core.mesh_representation import MeshRepresentation as _MeshRepresent
 from beamme.core.mesh_representation import (
     merge_mesh_representations as _merge_mesh_representations,
 )
+from beamme.core.mesh_utils import (
+    mesh_representation_with_nodal_coupling as _mesh_representation_with_nodal_coupling,
+)
 from beamme.core.nurbs_patch import NURBSPatch as _NURBSPatch
 from beamme.core.rotation import Rotation as _Rotation
 from beamme.four_c.boundary_condition_data import (
@@ -446,6 +449,116 @@ def _get_function_converter(
     return _function_converter
 
 
+def prepare_mesh_representation_for_dumping(
+    mesh_representation: _MeshRepresentation,
+    element_type_id_to_data: dict[int, _FourCElementData],
+    boundary_conditions: dict[str, list[_FourCBoundaryConditionData]],
+    joints_via_nodal_connectivity: bool = False,
+) -> _MeshRepresentation:
+    """Prepare a mesh representation for dumping to the input file.
+
+    In this function, we add the triad information for each element that requires it.
+    We can also enforce the joints via nodal connectivity if requested. This is only
+    possible for two noded Simo-Reissner beams.
+
+    Args:
+        mesh_representation: The mesh representation to be prepared for dumping.
+        element_type_id_to_data: The mapping between element type ID and the element
+            type data.
+        boundary_conditions: The boundary conditions in the input file.
+        joints_via_nodal_connectivity: If True, we enforce the joints via nodal
+            connectivity. This is only possible for two noded Simo-Reissner beams.
+
+    Returns:
+        The prepared mesh representation.
+    """
+    mesh_representation_out = mesh_representation.copy()
+
+    # For an empty mesh nothing needs to be done here.
+    if mesh_representation_out.n_cells == 0 and mesh_representation_out.n_points == 0:
+        return mesh_representation_out
+
+    # Check which element types need triads.
+    element_type_ids_with_triads: set[int] = set()
+    triad_n_nodes: set[int] = set()
+    requires_triads = _INPUT_FILE_MAPPINGS["four_c_type_to_requires_triads"]
+    cell_to_type_and_n_nodes = _INPUT_FILE_MAPPINGS[
+        "four_c_cell_to_element_type_and_n_nodes"
+    ]
+    for (
+        i_element_type,
+        element_data,
+    ) in element_type_id_to_data.items():
+        if requires_triads.get(element_data.four_c_type, False):
+            n_nodes = cell_to_type_and_n_nodes[element_data.four_c_cell][1]
+            element_type_ids_with_triads.add(i_element_type)
+            triad_n_nodes.add(n_nodes)
+
+    # Get the indices of the elements where we need triad information.
+    triad_info_indices = _np.flatnonzero(
+        _np.isin(
+            mesh_representation.cell_data["element_type_id"],
+            list(element_type_ids_with_triads),
+        )
+    )
+
+    # Extract the triad information for each element where we need it.
+    if len(triad_info_indices) > 0:
+        rotation_vectors = mesh_representation_out.point_data["rotation_vector"]
+        element_rotation_vectors = {
+            n_nodes: _np.zeros((mesh_representation_out.n_cells, 3 * n_nodes))
+            for n_nodes in triad_n_nodes
+        }
+        beam_connectivity_mapping = _INPUT_FILE_MAPPINGS["beam_vtk_mapping_to_four_c"]
+        for i_element, connectivity in zip(
+            triad_info_indices,
+            mesh_representation_out.connectivity_iterator(
+                element_indices=triad_info_indices
+            ),
+        ):
+            # The order of the element rotation vectors has to be consistent with the
+            # connectivity in 4C, not the one we write to vtu. Thus, we have to reorder
+            # the connectivity here.
+            n_nodes = len(connectivity)
+            element_rotation_vectors[n_nodes][i_element] = rotation_vectors[
+                connectivity[beam_connectivity_mapping[n_nodes]]
+            ].ravel()
+        for n_nodes, element_rotation_vector in element_rotation_vectors.items():
+            mesh_representation_out.cell_data[f"element_rotation_vector_{n_nodes}"] = (
+                element_rotation_vector
+            )
+
+    # Resolve nodal connectivity
+    if joints_via_nodal_connectivity:
+        for element_type in element_type_id_to_data.values():
+            if not (
+                element_type.four_c_type == "BEAM3R"
+                and element_type.four_c_cell == "LINE2"
+            ):
+                raise ValueError(
+                    "Resolving nodal joints via connectivity is only possible for two noded Simo-Reissner beams."
+                )
+
+        # Get the couplings and enforce the joints via nodal connectivity.
+        coupling_sets = set()
+        for coupling_condition in boundary_conditions.pop(
+            "DESIGN POINT COUPLING CONDITIONS", []
+        ):
+            if not (
+                coupling_condition.data["NUMDOF"] == 6
+                and coupling_condition.data["ONOFF"] == [1, 1, 1, 1, 1, 1]
+            ):
+                raise ValueError(
+                    "Resolving nodal joints via connectivity is only possible for rigid joints."
+                )
+            coupling_sets.add(coupling_condition.geometry_set_id)
+        mesh_representation_out = _mesh_representation_with_nodal_coupling(
+            mesh_representation_out, coupling_sets
+        )
+
+    return mesh_representation_out
+
+
 def dump_mesh_representation_to_input_file_yaml(
     fourc_input: _FourCInput,
     mesh_representation: _MeshRepresentation,
@@ -543,16 +656,12 @@ def dump_mesh_representation_to_input_file_yaml(
             # correct range.
             # This is super slow, but for now keep it, as a mesh based output is to
             # be preferred when performance is of importance.
-            if "rotation_vector" not in mesh_representation.point_data:
-                raise KeyError(
-                    f"Rotation vectors are required for type {element_type_data.four_c_type}, but "
-                    "no rotation vectors found in the mesh representation!"
-                )
+            cell_rotation_vectors = mesh_representation.cell_data[
+                f"element_rotation_vector_{len(connectivity)}"
+            ][i_element]
             rotations = [
-                _Rotation.from_rotation_vector(rotation_vector)
-                for rotation_vector in mesh_representation.point_data[
-                    "rotation_vector"
-                ][connectivity]
+                _Rotation.from_rotation_vector(cell_rotation_vectors[i : i + 3])
+                for i in range(0, len(cell_rotation_vectors), 3)
             ]
             additional_element_data = {
                 "TRIADS": _np.array(
@@ -659,58 +768,15 @@ def dump_mesh_representation_to_input_file_vtu(
             "STRUCTURE GEOMETRY section in the input file."
         )
 
-    # Get a pyvista grid representing the mesh representation
-    grid = mesh_representation.get_pyvista_grid()
-
-    # Check which element types need triads.
-    element_type_ids_with_triads: set[int] = set()
-    triad_n_nodes: set[int] = set()
-    requires_triads = _INPUT_FILE_MAPPINGS["four_c_type_to_requires_triads"]
-    cell_to_type_and_n_nodes = _INPUT_FILE_MAPPINGS[
-        "four_c_cell_to_element_type_and_n_nodes"
-    ]
-    for (
-        i_element_type,
-        element_data,
-    ) in element_type_id_to_data.items():
-        if requires_triads.get(element_data.four_c_type, False):
-            n_nodes = cell_to_type_and_n_nodes[element_data.four_c_cell][1]
-            element_type_ids_with_triads.add(i_element_type)
-            triad_n_nodes.add(n_nodes)
-
-    # Get the indices of the elements where we need triad information.
-    triad_info_indices = _np.flatnonzero(
-        _np.isin(
-            mesh_representation.cell_data["element_type_id"],
-            list(element_type_ids_with_triads),
-        )
+    # Get VTU representation of the mesh representation.
+    grid = mesh_representation.get_pyvista_grid(
+        cell_data_fields=[
+            "element_rotation_vector_2",
+            "element_rotation_vector_3",
+            "element_rotation_vector_4",
+            "element_rotation_vector_5",
+        ]
     )
-
-    # Extract the triad information for each element where we need it.
-    if len(triad_info_indices) > 0:
-        rotation_vectors = mesh_representation.point_data["rotation_vector"]
-        element_rotation_vectors = {
-            n_nodes: _np.zeros((mesh_representation.n_cells, 3 * n_nodes))
-            for n_nodes in triad_n_nodes
-        }
-        beam_connectivity_mapping = _INPUT_FILE_MAPPINGS["beam_vtk_mapping_to_four_c"]
-        for i_element, connectivity in zip(
-            triad_info_indices,
-            mesh_representation.connectivity_iterator(
-                element_indices=triad_info_indices
-            ),
-        ):
-            # The order of the element rotation vectors has to be consistent with the
-            # connectivity in 4C, not the one we write to vtu. Thus, we have to reorder
-            # the connectivity here.
-            n_nodes = len(connectivity)
-            element_rotation_vectors[n_nodes][i_element] = rotation_vectors[
-                connectivity[beam_connectivity_mapping[n_nodes]]
-            ].ravel()
-        for n_nodes, element_rotation_vector in element_rotation_vectors.items():
-            grid.cell_data[f"element_rotation_vector_{n_nodes}"] = (
-                element_rotation_vector
-            )
 
     # Get the block IDs for each cell (elements with the same material and element data are in the same block).
     element_type_and_material_to_block_id: dict[tuple[int, int], int] = {}
@@ -733,6 +799,10 @@ def dump_mesh_representation_to_input_file_vtu(
     cell_block_id_to_element_type_and_material = _create_inverse_mapping(
         element_type_and_material_to_block_id
     )
+    requires_triads = _INPUT_FILE_MAPPINGS["four_c_type_to_requires_triads"]
+    cell_to_type_and_n_nodes = _INPUT_FILE_MAPPINGS[
+        "four_c_cell_to_element_type_and_n_nodes"
+    ]
     element_blocks = []
     for i_block in sorted(cell_block_id_to_element_type_and_material.keys()):
         element_type_id, material_id = cell_block_id_to_element_type_and_material[
