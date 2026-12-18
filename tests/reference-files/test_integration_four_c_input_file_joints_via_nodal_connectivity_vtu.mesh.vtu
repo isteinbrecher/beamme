@@ -1,0 +1,78 @@
+<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian" header_type="UInt32" compressor="vtkZLibDataCompressor">
+  <UnstructuredGrid>
+    <Piece NumberOfPoints="7" NumberOfCells="6">
+      <PointData Scalars="point_set_0">
+        <DataArray type="Int64" Name="point_set_0" format="ascii" RangeMin="0" RangeMax="1">
+          0 1 0 0 0 0
+          0
+        </DataArray>
+        <DataArray type="Int64" Name="point_set_1" format="ascii" RangeMin="0" RangeMax="1">
+          0 0 0 1 0 0
+          0
+        </DataArray>
+        <DataArray type="Int64" Name="point_set_2" format="ascii" RangeMin="0" RangeMax="1">
+          1 1 0 0 0 0
+          0
+        </DataArray>
+        <DataArray type="Int64" Name="point_set_3" format="ascii" RangeMin="0" RangeMax="1">
+          0 1 1 1 0 0
+          0
+        </DataArray>
+        <DataArray type="Int64" Name="point_set_4" format="ascii" RangeMin="0" RangeMax="1">
+          0 0 0 1 1 1
+          1
+        </DataArray>
+      </PointData>
+      <CellData Scalars="element_rotation_vector_2">
+        <DataArray type="Float64" Name="element_rotation_vector_2" NumberOfComponents="6" format="ascii" RangeMin="0" RangeMax="4.19068794372582">
+          0 0 0 0 0 0
+          1.2091995761561452 1.2091995761561452 1.2091995761561452 1.2091995761561452 1.2091995761561452 1.2091995761561452
+          1.2091995761561452 1.2091995761561452 1.2091995761561452 1.2091995761561452 1.2091995761561452 1.2091995761561452
+          1.209199576156145 -1.2091995761561452 1.2091995761561454 0.9142425426232079 -1.583514534264351 1.5835145342643513
+          0.9142425426232079 -1.583514534264351 1.5835145342643513 0.5163044682480216 -1.9268745076764486 1.9268745076764489
+          0.5163044682480216 -1.9268745076764486 1.9268745076764489 0 -2.221441469079183 2.221441469079183
+          <InformationKey name="L2_NORM_RANGE" location="vtkDataArray" length="2">
+            <Value index="0">
+              0
+            </Value>
+            <Value index="1">
+              4.1906879437
+            </Value>
+          </InformationKey>
+        </DataArray>
+        <DataArray type="Int64" Name="block_id" format="ascii" RangeMin="0" RangeMax="0">
+          0 0 0 0 0 0
+        </DataArray>
+      </CellData>
+      <Points>
+        <DataArray type="Float64" Name="Points" NumberOfComponents="3" format="ascii" RangeMin="0" RangeMax="1.4142135623730951">
+          0 0 0 1 0 0
+          1 0.5 0 1 1 0
+          0.8660254037844387 1 0.49999999999999994 0.5000000000000002 1.0000000000000002 0.8660254037844386
+          2.220446049250313e-16 1.0000000000000002 1
+          <InformationKey name="L2_NORM_RANGE" location="vtkDataArray" length="2">
+            <Value index="0">
+              0
+            </Value>
+            <Value index="1">
+              1.4142135624
+            </Value>
+          </InformationKey>
+        </DataArray>
+      </Points>
+      <Cells>
+        <DataArray type="Int64" Name="connectivity" format="ascii" RangeMin="0" RangeMax="6">
+          0 1 1 2 2 3
+          3 4 4 5 5 6
+        </DataArray>
+        <DataArray type="Int64" Name="offsets" format="ascii" RangeMin="2" RangeMax="12">
+          2 4 6 8 10 12
+        </DataArray>
+        <DataArray type="UInt8" Name="types" format="ascii" RangeMin="4" RangeMax="4">
+          4 4 4 4 4 4
+        </DataArray>
+      </Cells>
+    </Piece>
+  </UnstructuredGrid>
+</VTKFile>

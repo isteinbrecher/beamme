@@ -35,6 +35,7 @@ from beamme.core.rotation import Rotation
 from beamme.four_c.element_beam import (
     Beam3eb,
     Beam3rHerm2Line3,
+    Beam3rLine2Line2,
     get_four_c_reissner_beam,
 )
 from beamme.four_c.input_file import InputFile
@@ -413,3 +414,82 @@ def test_integration_four_c_input_file_dump_functions(
     )
 
     assert_results_close(get_corresponding_reference_file_path(), mesh)
+
+
+@pytest.mark.parametrize("mesh_format", ["yaml", "vtu"])
+def test_integration_four_c_input_file_joints_via_nodal_connectivity(
+    request,
+    get_bc_data,
+    tmp_path,
+    mesh_format,
+    get_default_test_beam_material,
+    assert_results_close,
+    get_corresponding_reference_file_path,
+):
+    """Test that joints can be created via nodal connectivity."""
+    mesh = Mesh()
+    material = get_default_test_beam_material(material_type="reissner")
+
+    beam_set_1 = create_beam_mesh_line(
+        mesh, Beam3rLine2Line2, material, [0, 0, 0], [1, 0, 0], n_el=1
+    )
+    beam_set_2 = create_beam_mesh_line(
+        mesh, Beam3rLine2Line2, material, [1, 0, 0], [1, 1, 0], n_el=2
+    )
+
+    mesh_arc = Mesh()
+    beam_set_3 = create_beam_mesh_arc_segment_2d(
+        mesh_arc, Beam3rLine2Line2, material, [0, 0, 0], 1.0, 0.0, np.pi / 2, n_el=3
+    )
+    mesh_arc.rotate(Rotation([1, 0, 0], np.pi / 2))
+    mesh_arc.translate([0, 1, 0])
+    mesh.add(mesh_arc)
+
+    mesh.couple_nodes()
+
+    mesh.add(
+        BoundaryCondition(
+            beam_set_1["line"],
+            get_bc_data(identifier=1, num_dof=6),
+            bc_type=bme.bc.neumann,
+        ),
+        BoundaryCondition(
+            beam_set_2["line"],
+            get_bc_data(identifier=2, num_dof=6),
+            bc_type=bme.bc.neumann,
+        ),
+        BoundaryCondition(
+            beam_set_3["line"],
+            get_bc_data(identifier=3, num_dof=6),
+            bc_type=bme.bc.neumann,
+        ),
+    )
+
+    input_file = InputFile()
+    input_file.add(mesh)
+
+    # Dump the input file with resolving the joints via nodal connectivity.
+    input_file_path = tmp_path / (
+        request.node.name.replace("[", "_").replace("]", "") + ".4C.yaml"
+    )
+    input_file.dump(
+        input_file_path,
+        validate=False,
+        mesh_format=mesh_format,
+        joints_via_nodal_connectivity=True,
+        add_header_default=False,
+        add_header_information=False,
+        add_footer_application_script=False,
+    )
+
+    assert_results_close(
+        get_corresponding_reference_file_path(additional_identifier=mesh_format),
+        input_file_path,
+    )
+
+    # To check that the resolving of the joints did not change the original input
+    # file, we dump the input file again without resolving the joints.
+    assert_results_close(
+        get_corresponding_reference_file_path(additional_identifier="with_couplings"),
+        input_file,
+    )
