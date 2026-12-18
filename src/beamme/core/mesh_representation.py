@@ -347,6 +347,20 @@ class MeshRepresentation:
                     geometry_sets.append(info)
         return geometry_sets
 
+    def copy(self) -> "MeshRepresentation":
+        """Return a shallow copy of this mesh representation.
+
+        Returns:
+            A shallow copy of this mesh representation.
+        """
+        return MeshRepresentation(
+            cell_connectivity=self.cell_connectivity,
+            cell_types=self.cell_types,
+            points=self.points,
+            cell_data=self.cell_data.copy(),
+            point_data=self.point_data.copy(),
+        )
+
     def get_pyvista_grid(
         self,
         *,

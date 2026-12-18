@@ -37,7 +37,7 @@ from beamme.core.geometry_set import GeometrySetNodes as _GeometrySetNodes
 from beamme.core.mesh import Mesh as _Mesh
 from beamme.core.mesh_representation import MeshRepresentation as _MeshRepresentation
 from beamme.core.mesh_utils import (
-    apply_nodal_coupling_to_mesh_representation as _apply_nodal_coupling_to_mesh_representation,
+    mesh_representation_with_nodal_coupling as _mesh_representation_with_nodal_coupling,
 )
 from beamme.core.node import Node as _Node
 from beamme.core.node import NodeCosserat as _NodeCosserat
@@ -389,10 +389,15 @@ def get_space_time_mesh_representation(mesh: _Mesh) -> _MeshRepresentation:
         mesh_representation.cell_data["arc_length"] = element_arc_lengths
 
     # Apply the coupling by explicitly replacing the coupled nodes.
-    _apply_nodal_coupling_to_mesh_representation(
-        mesh_representation,
-        geometry_sets_to_i_global,
-        mesh.boundary_conditions[_bme.bc.point_coupling, _bme.geo.point],
+    coupling_sets = set()
+    for coupling in mesh.boundary_conditions[_bme.bc.point_coupling, _bme.geo.point]:
+        if not coupling.data == _bme.coupling_dof.fix:
+            raise ValueError(
+                "This function is only implemented for rigid joints at the DOFs"
+            )
+        coupling_sets.add(geometry_sets_to_i_global[coupling.geometry_set])
+    mesh_representation_with_nodal_coupling = _mesh_representation_with_nodal_coupling(
+        mesh_representation, coupling_sets
     )
 
-    return mesh_representation
+    return mesh_representation_with_nodal_coupling

@@ -24,8 +24,6 @@
 import numpy as _np
 
 from beamme.core.conf import bme as _bme
-from beamme.core.coupling import Coupling as _Coupling
-from beamme.core.geometry_set import GeometrySetBase as _GeometrySetBase
 from beamme.core.mesh import Mesh as _Mesh
 from beamme.core.mesh_representation import MeshRepresentation as _MeshRepresentation
 from beamme.core.mesh_representation import (
@@ -95,41 +93,35 @@ def get_coupled_nodes_to_master_map(
     return replaced_node_to_master_map, unique_nodes
 
 
-def apply_nodal_coupling_to_mesh_representation(
-    mesh_representation: _MeshRepresentation,
-    geometry_sets_to_i_global: dict[_GeometrySetBase, int],
-    coupling_conditions: list[_Coupling],
-):
+def mesh_representation_with_nodal_coupling(
+    mesh_representation: _MeshRepresentation, coupling_sets: set[int]
+) -> _MeshRepresentation:
     """Modify a mesh representation such that coupled nodes are represented by a single
     node.
 
     Args:
         mesh_representation: The mesh representation where coupling nodes should
             be merged. Will be modified in-place.
-        geometry_sets_to_i_global: A mapping from geometry sets to their global
-            IDs.
-        coupling_conditions: A list of coupling conditions that define which
-            nodes should be coupled.
+        coupling_sets: Node set IDs of the coupling sets.
     """
+    mesh_representation_out = mesh_representation.copy()
+
+    # Map the point data names to the node set IDs
+    node_set_id_to_point_data_name = {
+        info.i_global: name
+        for name in mesh_representation_out.point_data
+        if (info := _string_to_geometry_set_info(name)) is not None
+        and info.i_global in coupling_sets
+    }
+
     # Get a dictionary that maps the "replaced" nodes to the "master" ones
     replaced_node_to_master_map = {}
-    for coupling in coupling_conditions:
-        if not coupling.data == _bme.coupling_dof.fix:
-            raise ValueError(
-                "This function is only implemented for rigid joints at the DOFs"
-            )
-        geometry_set_i_global = geometry_sets_to_i_global[coupling.geometry_set]
-        for name in mesh_representation.point_data.keys():
-            info = _string_to_geometry_set_info(name)
-            if info is not None and info.i_global == geometry_set_i_global:
-                coupled_node_ids = mesh_representation.point_data[name].nonzero()[0]
-                for node in coupled_node_ids[1:]:
-                    replaced_node_to_master_map[node] = coupled_node_ids[0]
-                break
-        else:
-            raise ValueError(
-                f"Could not find geometry set with i_global {geometry_set_i_global} in the mesh representation"
-            )
+    for coupling_set_i_global in coupling_sets:
+        coupled_node_ids = mesh_representation_out.point_data[
+            node_set_id_to_point_data_name[coupling_set_i_global]
+        ].nonzero()[0]
+        for node in coupled_node_ids[1:]:
+            replaced_node_to_master_map[node] = coupled_node_ids[0]
 
     # Check that no "replaced" node is a "master" node
     master_nodes = set(replaced_node_to_master_map.values())
@@ -141,14 +133,18 @@ def apply_nodal_coupling_to_mesh_representation(
             f"intersection: {master_nodes & replaced_nodes}"
         )
 
+    # No couplings have to be enforced
+    if len(master_nodes) == 0:
+        return mesh_representation_out
+
     # Get mask that filters out replaced nodes
-    point_mask = _np.ones(mesh_representation.n_points, dtype=bool)
+    point_mask = _np.ones(mesh_representation_out.n_points, dtype=bool)
     point_mask[list(replaced_nodes)] = False
 
     # Get the node mapping vector from the old IDs to the new ones
-    mapping_vector = _np.zeros(mesh_representation.n_points, dtype=int)
+    mapping_vector = _np.zeros(mesh_representation_out.n_points, dtype=int)
     mapping_vector[point_mask] = _np.arange(
-        mesh_representation.n_points - len(replaced_nodes)
+        mesh_representation_out.n_points - len(replaced_nodes)
     )
     for replaced_node, master_node in replaced_node_to_master_map.items():
         # Map the replaced node to the (new) ID of the master node
@@ -156,22 +152,33 @@ def apply_nodal_coupling_to_mesh_representation(
 
     # Merge geometry-set membership of replaced nodes into their master nodes before
     # removing points (otherwise geometry sets / BC references can be lost).
-    for name, values in mesh_representation.point_data.items():
+    for name, values in mesh_representation_out.point_data.items():
         if _string_to_geometry_set_info(name) is not None:
             for replaced_node, master_node in replaced_node_to_master_map.items():
                 values[master_node] = max(values[master_node], values[replaced_node])
 
-    # Filter the point data vectors in the mesh representation.
-    # For now, we simply drop the "replaced" points.
-    mesh_representation.points = mesh_representation.points[point_mask]
-    for name in mesh_representation.point_data.keys():
-        mesh_representation.point_data[name] = mesh_representation.point_data[name][
-            point_mask
-        ]
+    # Filter the point data vectors in the mesh representation and additional point
+    # data. For now, we simply drop the "replaced" points, i.e., no averaging is
+    # performed.
+    mesh_representation_out.points = mesh_representation_out.points[point_mask]
+    for name in mesh_representation_out.point_data:
+        mesh_representation_out.point_data[name] = mesh_representation_out.point_data[
+            name
+        ][point_mask]
 
     # Adapt the connectivity such that the "replaced" nodes are mapped to the "master" ones.
-    connectivity_mask = _np.ones(mesh_representation.cell_connectivity.size, dtype=bool)
-    connectivity_mask[mesh_representation.cell_connectivity_offsets[:-1]] = False
-    point_indices_old = mesh_representation.cell_connectivity[connectivity_mask]
+    connectivity_mask = _np.ones(
+        mesh_representation_out.cell_connectivity.size, dtype=bool
+    )
+    connectivity_mask[mesh_representation_out.cell_connectivity_offsets[:-1]] = False
+    point_indices_old = mesh_representation_out.cell_connectivity[connectivity_mask]
     point_indices_new = mapping_vector[point_indices_old]
-    mesh_representation.cell_connectivity[connectivity_mask] = point_indices_new
+    mesh_representation_out.cell_connectivity = (
+        # We need to copy the connectivity because `mesh_representation_out` is only a
+        # shallow copy of `mesh_representation` and we don't want to modify the
+        # original connectivity.
+        mesh_representation_out.cell_connectivity.copy()
+    )
+    mesh_representation_out.cell_connectivity[connectivity_mask] = point_indices_new
+
+    return mesh_representation_out
