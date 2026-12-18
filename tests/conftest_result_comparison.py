@@ -40,9 +40,6 @@ from vistools.vtk.compare_grids import compare_grids
 from beamme.core.mesh import Mesh
 from beamme.core.mesh_representation import MeshRepresentation
 from beamme.four_c.input_file import InputFile
-from beamme.four_c.input_file_dump_functions import (
-    dump_mesh_representation_to_input_file_vtu,
-)
 from beamme.utils.data_structures import compare_nested_dicts_or_lists
 from tests.conftest import USED_REFERENCE_FILES
 
@@ -106,10 +103,14 @@ def assert_results_close(tmp_path, current_test_name) -> Callable:
         """
         # convert all other types into dicts/lists
         converted_reference = convert_to_primitive_type(
-            reference, four_c_input_file_data_format=four_c_input_file_data_format
+            reference,
+            tmp_path,
+            four_c_input_file_data_format=four_c_input_file_data_format,
         )
         converted_result = convert_to_primitive_type(
-            result, four_c_input_file_data_format=four_c_input_file_data_format
+            result,
+            tmp_path,
+            four_c_input_file_data_format=four_c_input_file_data_format,
         )
 
         try:
@@ -140,13 +141,15 @@ def assert_results_close(tmp_path, current_test_name) -> Callable:
 
 def convert_to_primitive_type(
     obj: str | int | float | dict | list | np.ndarray | Path | Mesh | InputFile,
-    four_c_input_file_data_format: str | None = None,
+    tmp_path: Path,
+    four_c_input_file_data_format: str,
 ) -> int | float | dict | list | np.ndarray | pv.UnstructuredGrid:
     """Convert the given object to a primitive type, e.g., dict, list, numpy array, or
     pyvista grid.
 
     Args:
         obj: The object to convert.
+        tmp_path: Temporary path to dump files to for conversion.
         four_c_input_file_data_format: Mesh format for the FourC input file.
 
     Returns:
@@ -180,7 +183,7 @@ def convert_to_primitive_type(
                 # for comparison.
                 mesh_file_path = obj.parent / sections["STRUCTURE GEOMETRY"]["FILE"]
                 sections["STRUCTURE GEOMETRY"]["FILE"] = convert_to_primitive_type(
-                    mesh_file_path
+                    mesh_file_path, tmp_path, four_c_input_file_data_format
                 )
                 # Add the file to the set of used reference files.
                 USED_REFERENCE_FILES.add(mesh_file_path.resolve())
@@ -200,24 +203,22 @@ def convert_to_primitive_type(
         obj = input_file
 
     if isinstance(obj, InputFile):
-        if four_c_input_file_data_format == "yaml":
-            return obj.get_fourcipp_input_with_mesh().sections
-        elif four_c_input_file_data_format == "vtu":
-            fourc_input = obj.fourc_input.copy()
-            vtu_grid = dump_mesh_representation_to_input_file_vtu(
-                fourc_input,
-                obj.mesh_representation,
-                obj.element_type_id_to_data,
-                obj.boundary_conditions,
-            )
+        dump_path_base = tmp_path / "dump_file_for_conversion"
+        dump_path_input_file = dump_path_base.with_suffix(".4C.yaml")
+        obj.dump(
+            dump_path_input_file,
+            mesh_format=four_c_input_file_data_format,
+            add_header_default=False,
+            add_header_information=False,
+            add_footer_application_script=False,
+            validate=False,
+        )
+        four_c_input = InputFile().from_4C_yaml(dump_path_input_file)
+        if four_c_input_file_data_format == "vtu":
             # Add the grid to the dictionary containing the input file information
-            fourc_input["STRUCTURE GEOMETRY"]["FILE"] = vtu_grid
-            return fourc_input.sections
-        else:
-            raise ValueError(
-                f"Got unexpected argument {four_c_input_file_data_format} for "
-                "`four_c_input_file_data_format`."
-            )
+            vtu_grid = pv.read(dump_path_base.with_suffix(".mesh.vtu"))
+            four_c_input["STRUCTURE GEOMETRY"]["FILE"] = vtu_grid
+        return four_c_input.sections
 
     if isinstance(obj, MeshRepresentation):
         return obj.get_pyvista_grid(cell_data_fields=True, point_data_fields=True)

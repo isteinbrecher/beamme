@@ -69,6 +69,8 @@ STRUCT NOX/Printing:
   Details: true
   Linear Solver Details: true
   Test Details: true
+STRUCT NOX/Status Test:
+  XML File: "dump_file_for_conversion.nox.xml"
 STRUCTURAL DYNAMIC:
   LINEAR_SOLVER: 1
   INT_STRATEGY: "Standard"

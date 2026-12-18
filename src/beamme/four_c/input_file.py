@@ -177,18 +177,6 @@ class InputFile:
         else:
             self.fourc_input.combine_sections(object_to_add)
 
-    def get_fourcipp_input_with_mesh(self) -> _FourCInput:
-        """Return a copy of the FourCIPP input file with the contents of the mesh
-        representation dumped to the yaml sections."""
-        fourc_input = self.fourc_input.copy()
-        _dump_mesh_representation_to_input_file_yaml(
-            fourc_input,
-            self.mesh_representation,
-            self.element_type_id_to_data,
-            self.boundary_conditions,
-        )
-        return fourc_input
-
     def dump(
         self,
         input_file_path: str | _Path,
